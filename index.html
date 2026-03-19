@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vencimientos</title>
+
+<style>
+body{background:#0b0f12;color:#e6eef6;font-family:Arial;margin:0;padding:16px}
+.card{background:#111;border:1px solid #222;border-radius:12px;padding:14px;margin-bottom:16px}
+h2{margin-top:0}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #333;padding:8px;font-size:14px}
+th{background:#222;color:#aaa}
+.btn{border:none;border-radius:6px;padding:6px 10px;margin:2px;font-size:13px;cursor:pointer}
+.wa{background:#25d366;color:#fff}
+.yes{background:#22c55e;color:#fff}
+.no{background:#f97316;color:#fff}
+.empty{text-align:center;color:#777}
+details{margin-top:20px}
+summary{cursor:pointer;font-weight:bold}
+</style>
+</head>
+
+<body>
+
+<h1>📅 Vencimientos</h1>
+<div id="contenedor"></div>
+
+<details>
+  <summary>📦 Ver mis servicios</summary>
+  <div id="listaServicios"></div>
+</details>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
+import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+
+/* CLIENTES */
+const appClientes = initializeApp({
+  apiKey:"AIzaSyAZNvlPveeo0ApnLaZYz3XeIe2neMo9q_8",
+  authDomain:"clientes-41fcc.firebaseapp.com",
+  projectId:"clientes-41fcc"
+},"clientes");
+
+/* SERVICIOS */
+const appServicios = initializeApp({
+  apiKey:"AIzaSyAqrqoxeooSvc5bbIs3BNDGqpS-3S0mvnw",
+  authDomain:"servicios-onli.firebaseapp.com",
+  projectId:"servicios-onli"
+},"servicios");
+
+const dbClientes = getFirestore(appClientes);
+const dbServicios = getFirestore(appServicios);
+
+let clientes=[], servicios={};
+
+const hoy = d=>{
+  const f=new Date();
+  f.setDate(f.getDate()+d);
+  return f.toISOString().slice(0,10);
+};
+
+const normalizar=n=>{
+  n=String(n).replace(/\D/g,"");
+  if(!n.startsWith("54")) n="54"+n;
+  return n;
+};
+
+function formatearPrecio(valor){
+  const limpio = String(valor||0).replace(/\D/g,"");
+  return Number(limpio).toLocaleString("es-AR");
+}
+
+function normalizarServicio(nombre) {
+  if (!nombre) return "";
+  return nombre
+    .toLowerCase()
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function cargarServicios(){
+  try {
+    const snap = await getDocs(collection(dbServicios,"mis servicios"));
+    servicios={};
+    let html="";
+
+    snap.forEach(d=>{
+      const data=d.data();
+      const precios={};
+      const servicioNormalizado = normalizarServicio(d.id);
+      const servicioOriginal = d.id.toLowerCase();
+
+      Object.entries(data).forEach(([k,v])=>{
+        if(k.includes("1")) precios[1]=v;
+        if(k.includes("2")) precios[2]=v;
+        if(k.includes("3")) precios[3]=v;
+        if(k.includes("6")) precios[6]=v;
+      });
+
+      servicios[servicioOriginal] = precios;
+      if(servicioNormalizado && servicioNormalizado !== servicioOriginal) {
+        servicios[servicioNormalizado] = precios;
+      }
+
+      html+=`<p><b>${d.id}</b><br>
+        1 mes: $${formatearPrecio(precios[1] || 0)}<br>
+        2 meses: $${formatearPrecio(precios[2] || 0)}<br>
+        3 meses: $${formatearPrecio(precios[3] || 0)}<br>
+        6 meses: $${formatearPrecio(precios[6] || 0)}
+      </p>`;
+    });
+
+    document.getElementById("listaServicios").innerHTML = html || "<p style='color:#777'>Sin servicios en Firebase</p>";
+    return true; // ✅ Señalo que terminó
+  } catch(e) {
+    document.getElementById("listaServicios").innerHTML = "<p style='color:#f00'>Error cargando servicios</p>";
+    return false;
+  }
+}
+
+async function cargarClientes(){
+  try {
+    const snap = await getDocs(collection(dbClientes,"clientes"));
+    clientes=[];
+    snap.forEach(d=>clientes.push({id:d.id,...d.data()}));
+    return true; // ✅ Señalo que terminó
+  } catch(e) {
+    console.error("Error clientes:", e);
+    return false;
+  }
+}
+
+function bloque(titulo,filtro){
+  const arr=clientes.filter(filtro);
+  let h=`<div class="card"><h2>${titulo}</h2>`;
+  if(!arr.length) return h+`<div class="empty">Sin vencimientos</div></div>`;
+
+  h+=`<table><tr><th>Cliente</th><th>Servicio</th><th>Acciones</th></tr>`;
+  arr.forEach(c=>{
+    const esHoy = titulo.includes("Hoy");
+    const servicioNormalizado = normalizarServicio(c.servicio);
+    const tienePrecios = servicios[servicioNormalizado] || servicios[c.servicio?.toLowerCase()];
+    
+    let botones = '';
+    if(titulo.includes("Ayer")) {
+      botones = `
+        <button class="btn yes" onclick="wppRecordatorio('${c.id}',1)">Recordar</button>
+        <button class="btn no" onclick="wppRecordatorio('${c.id}',2)">Contactar</button>
+      `;
+    } else if(esHoy) {
+      botones = `
+        <button class="btn wa" onclick="wppServicios('${c.id}')" ${!tienePrecios ? 'disabled style="opacity:0.5"' : ''}>Enviar</button>
+        <button class="btn yes" onclick="wppRecordatorio('${c.id}',1)">Recordar</button>
+        <button class="btn no" onclick="wppRecordatorio('${c.id}',2)">Contactar</button>
+      `;
+    } else {
+      botones = `
+        <button class="btn wa" onclick="wppServicios('${c.id}')" ${!tienePrecios ? 'disabled style="opacity:0.5"' : ''}>Enviar</button>
+      `;
+    }
+
+    h+=`<tr>
+      <td>${c.nombre||""}</td>
+      <td>${c.servicio||""}</td>
+      <td>${botones}</td>
+    </tr>`;
+  });
+
+  return h+"</table></div>";
+}
+
+function render(){
+  document.getElementById("contenedor").innerHTML =
+    bloque("🟥 Ayer",c=>c.vencimiento<hoy(0))+
+    bloque("🟠 Hoy",c=>c.vencimiento===hoy(0))+
+    bloque("🟡 Mañana",c=>c.vencimiento===hoy(1))+
+    bloque("🟢 Pasado mañana",c=>c.vencimiento===hoy(2));
+}
+
+window.wppRecordatorio=(id,t)=>{
+  const c=clientes.find(x=>x.id===id);
+  if(!c || !c.numero) return alert("Sin número de teléfono");
+  const msg = t===1
+    ? "Buen día, no olvides realizar tu renovación"
+    : "Buen día, avísame si renovamos";
+  window.open(`https://wa.me/${normalizar(c.numero)}?text=${encodeURIComponent(msg)}`);
+};
+
+window.wppServicios=id=>{
+  const c=clientes.find(x=>x.id===id);
+  if(!c || !c.numero) return alert("Sin número de teléfono");
+  
+  const servicioNormalizado = normalizarServicio(c.servicio);
+  const p=servicios[servicioNormalizado] || servicios[c.servicio?.toLowerCase()] || {};
+  let m=`Buen dia. Hoy vence tu cuenta de ${c.servicio}, avisame si renovamos.\n\nTe dejo precios a renovar:\n\n`;
+
+  Object.entries(p).sort(([a],[b])=>a-b).forEach(([k,v])=>{
+    const textoMes = k == 1 ? "mes" : "meses";
+    m+=`• ${k} ${textoMes}: $${formatearPrecio(v)}\n`;
+  });
+
+  if(Object.keys(p).length === 0) {
+    m += "No tengo precios actualizados, avisame qué paquete querés renovar";
+  }
+
+  window.open(`https://wa.me/${normalizar(c.numero)}?text=${encodeURIComponent(m)}`);
+};
+
+/* INIT - AHORA ESPERA A LOS DOS */
+async function init() {
+  await Promise.all([cargarServicios(), cargarClientes()]);
+  render();
+}
+
+init();
+</script>
+
+</body>
+</html>
